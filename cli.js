@@ -251,7 +251,7 @@ const pct = (x) => Math.round(x * 100);
 function view(a, n, days) {
   const savePct = pct(a.save / a.total);
   const models = Object.entries(a.byModel).sort((x, y) => y[1] - x[1])
-    .map(([f, c]) => `<div class="bar"><span>${f}</span><i style="width:${Math.max(2, pct(c / a.total))}%"></i><b>${pct(c / a.total)} %</b></div>`).join("");
+    .map(([f, c]) => `<div class="bar"><span>${f}</span><i style="width:${(100 * c / a.total).toFixed(1)}%"></i><b>${pct(c / a.total)} %</b></div>`).join("");
   const fitRows = a.fit.filter((f) => f.save / a.total >= 0.01).map((f) => `<li><b>${f.n}</b> ${f.n > 1 ? LABEL[f.kind] : LABEL[f.kind].replace(/s$/, "").replace("questions courtes", "question courte")} ${f.n > 1 ? "faites" : "faite"} avec <b>${f.from}</b> : <b>${f.to}</b> aurait probablement suffi <em>(−${pct(f.save / a.total)} %)</em></li>`).join("");
   const ex = a.examples.map((x) => `<li>« ${esc(x.t.prompt.slice(0, 90).replace(/\n/g, " "))} » <em>${x.t.main} → ${x.t.target || TARGET[x.t.kind]}</em></li>`).join("");
   const ctxItems = [];
