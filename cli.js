@@ -21,8 +21,29 @@ const RANK = { haiku: 0, sonnet: 1, opus: 2 };
 
 const VERSION = (() => { try { return require("./package.json").version; } catch { return "dev"; } })();
 if (process.argv.includes("--version")) { console.log(VERSION); process.exit(0); }
-const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
-const DAYS_ARG = arg("--days", null);
+const HELP = `Usage : node cli.js [--days N] [--out FICHIER] [--no-open] [--version] [--help]
+  --days N        analyser les N derniers jours (entier positif)
+  --out FICHIER   écrire le rapport dans ce fichier (défaut : ~/.diagrun/rapport.html)
+  --no-open       ne pas ouvrir le navigateur
+  --version       afficher la version
+  --help          afficher cette aide`;
+if (process.argv.includes("--help")) { console.log(HELP); process.exit(0); }
+const fail = (msg) => { console.error(`diagrun : ${msg}\nAide : node cli.js --help`); process.exit(1); };
+// Un drapeau suivi d'un autre drapeau n'est pas une valeur : sinon `--out --no-open` écrirait un fichier nommé « --no-open ».
+const value = (k) => {
+  const i = process.argv.indexOf(k); if (i < 0) return null;
+  const v = process.argv[i + 1]; if (!v || v.startsWith("--")) fail(`${k} attend une valeur`);
+  return v;
+};
+// Une option inconnue est refusée, pas ignorée : `--day 7` donnerait sinon 7 et 30 jours sans rien dire.
+const KNOWN = ["--days", "--out", "--no-open", "--version", "--help"];
+for (const a of process.argv.slice(2)) {
+  if (!a.startsWith("--") || KNOWN.includes(a)) continue;
+  const guess = KNOWN.find((k) => k.startsWith(a.slice(0, 5)));
+  fail(`option inconnue « ${a} »${guess ? ` : voulais-tu dire ${guess} ?` : ""}`);
+}
+const DAYS_ARG = value("--days");
+if (DAYS_ARG !== null && !/^[1-9]\d*$/.test(DAYS_ARG)) fail(`--days attend un entier positif, reçu « ${DAYS_ARG} »`);
 const MAX_DAYS = DAYS_ARG ? Number(DAYS_ARG) : 30;
 const family = (m) => ["opus", "sonnet", "haiku"].find((f) => (m || "").toLowerCase().includes(f));
 const cost = (fam, u, as) => { const [pi, po] = PRICES[as || fam]; return (u.in * pi + u.out * po + u.cw * pi * CW + u.cr * pi * CR) / 1e6; };
@@ -327,7 +348,7 @@ let views = periods.map((d) => {
   return sub.length ? { days: d, n: sub.length, a: { ...analyse(sub, clears), unk } } : null;
 }).filter(Boolean);
 views = views.filter((v, i) => i === 0 || v.n !== views[i - 1].n);   // pas d'onglet en double
-const out = arg("--out", path.join(process.env.DIAGRUN_HOME || path.join(os.homedir(), ".diagrun"), "rapport.html"));
+const out = value("--out") ?? path.join(process.env.DIAGRUN_HOME || path.join(os.homedir(), ".diagrun"), "rapport.html");
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, page(views));
 console.log(`Diagnostic prêt (diagrun v${VERSION}) : ${out}`);
