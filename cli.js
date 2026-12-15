@@ -153,11 +153,13 @@ function buildTurns(sessions) {
       }
     }
   }
-  const out = [];
+  const out = [], unknown = [];
   for (const t of turns) {
     const agg = { in: 0, out: 0, cw: 0, cr: 0 }; let total = 0, peak = 0, ex100 = 0, ex150 = 0; const fams = {};
     for (const m of t.msgs.values()) {
-      const f = family(m.model); if (!f) continue;
+      const f = family(m.model);
+      // Modèle non reconnu : pas de tarif, donc pas de chiffrage. On le signale ; les réponses sans tokens (ex. "<synthetic>") ne comptent pas.
+      if (!f) { if (m.in + m.out + m.cw + m.cr) unknown.push({ ts: t.ts, model: m.model || "?" }); continue; }
       const c = cost(f, m); total += c; fams[f] = (fams[f] || 0) + c;
       for (const k of Object.keys(agg)) agg[k] += m[k];
       const ctx = m.in + m.cw + m.cr; peak = Math.max(peak, ctx);
@@ -165,11 +167,12 @@ function buildTurns(sessions) {
       ex100 += Math.max(0, ctx - 100000) * unit; ex150 += Math.max(0, ctx - 150000) * unit;
     }
     const main = Object.keys(fams).sort((a, b) => fams[b] - fams[a])[0];
+    // Tour sans aucun modèle reconnu : écarté ici. Ses réponses inconnues sont déjà comptées plus haut dans `unknown`.
     if (!main) continue;
     Object.assign(t, { usage: agg, cost: total, peak, main, fams, ex100, ex150 });
     out.push(t);
   }
-  return { turns: out, clears };
+  return { turns: out, clears, unknown };
 }
 
 function classify(t) {
@@ -252,7 +255,7 @@ function view(a, n, days) {
 ${pct(a.proj.ctx) > 0 ? `<li>Repartir de zéro avant que la conversation gonfle : environ <b>−${pct(a.proj.ctx)} %</b></li>` : `<li>Repartir de zéro : rien à gagner, tes conversations restent courtes</li>`}</ul>
 <p><em>Les deux effets se recoupent, ils ne s'additionnent pas. C'est une estimation : Haiku peut faire un peu moins bien qu'Opus, repartir de zéro oblige à réexpliquer, et le lien avec ta limite d'abonnement reste approximatif.</em></p></details>`, "")
     : card("Si tu avais suivi ces conseils", "≈ 0 %", "d'écart", "<p class='ok'>Tu utilises déjà bien ton forfait : il n'y a presque rien à gagner.</p>", "");
-  return `<div class="view" data-days="${days}"><p class="sub">${n} demandes analysées sur ${days > 1 ? `les ${days} derniers jours` : "le dernier jour"}. Tout est resté sur ton ordinateur.</p>
+  return `<div class="view" data-days="${days}"><p class="sub">${n} demandes analysées sur ${days > 1 ? `les ${days} derniers jours` : "le dernier jour"}. Tout est resté sur ton ordinateur.</p>${a.unk.length ? `<p class="sub">${a.unk.length} réponse${a.unk.length > 1 ? "s" : ""} à modèle non reconnu, non chiffrée${a.unk.length > 1 ? "s" : ""} : ${[...new Set(a.unk.map((u) => esc(u.model)))].join(", ")}.</p>` : ""}
 <section><h2>Où part ta consommation</h2>${models}<details><summary>Vérifier ces chiffres dans Claude Code</summary><p>Tape <code>/usage</code> (tokens par modèle) et <code>/context</code> (ce qui remplit ta conversation).</p></details></section>
 ${card("Le bon modèle pour la bonne tâche", a.fit.length ? `${savePct} %` : "✓", a.fit.length ? "de ta consommation aurait pu être évitée" : "rien à signaler",
   a.fit.length ? det("Voir le détail", `<ul>${fitRows}</ul><p><em>Exemples :</em></p><ul>${ex}</ul>`) : "<p class='ok'>Tes tâches simples ne tournent pas sur un modèle trop gros.</p>",
@@ -306,16 +309,22 @@ function openBrowser(file) {
   try { spawn(cmd, args, { detached: true, stdio: "ignore" }).unref(); } catch {}
 }
 
-const { turns, clears } = buildTurns(load());
+const { turns, clears, unknown } = buildTurns(load());
 if (!turns.length) {
-  console.log(`Aucune session Claude Code trouvée dans ${path.join(os.homedir(), ".claude", "projects")} sur les ${MAX_DAYS} derniers jours.`);
+  // Sans tour chiffrable, « aucune session » serait faux si des réponses existent : on dit qu'elles ne sont pas chiffrables.
+  const models = [...new Set(unknown.map((u) => u.model))].join(", ");
+  console.log(unknown.length
+    ? `${unknown.length} réponse(s) à modèle non reconnu (${models}) : rien à chiffrer.`
+    : `Aucune session Claude Code trouvée dans ${path.join(os.homedir(), ".claude", "projects")} sur les ${MAX_DAYS} derniers jours.`);
   process.exit(0);
 }
 const periods = DAYS_ARG ? [MAX_DAYS] : [7, 30];
 const now = Date.now();
 let views = periods.map((d) => {
   const sub = turns.filter((t) => t.ts >= now - d * 864e5);
-  return sub.length ? { days: d, n: sub.length, a: analyse(sub, clears) } : null;
+  // buildTurns tourne une seule fois sur toute la fenêtre : on refiltre par date pour que chaque onglet ne compte que sa période.
+  const unk = unknown.filter((u) => u.ts >= now - d * 864e5);
+  return sub.length ? { days: d, n: sub.length, a: { ...analyse(sub, clears), unk } } : null;
 }).filter(Boolean);
 views = views.filter((v, i) => i === 0 || v.n !== views[i - 1].n);   // pas d'onglet en double
 const out = arg("--out", path.join(process.env.DIAGRUN_HOME || path.join(os.homedir(), ".diagrun"), "rapport.html"));
